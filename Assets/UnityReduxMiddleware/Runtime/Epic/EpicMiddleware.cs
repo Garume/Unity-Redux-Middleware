@@ -1,8 +1,12 @@
 ﻿#if UNITYREDUXMIDDLEWARE_R3_INTEGRATION
 using System;
-using System.Linq;
 using R3;
 using Action = Unity.AppUI.Redux.Action;
+#if UNITYREDUXMIDDLEWARE_UNITASK_INTEGRATION
+using DispatchTask = Cysharp.Threading.Tasks.UniTask;
+#else
+using DispatchTask = System.Threading.Tasks.Task;
+#endif
 
 namespace UnityReduxMiddleware.Epic
 {
@@ -25,7 +29,7 @@ namespace UnityReduxMiddleware.Epic
         private readonly TDependencies _dependencies;
         private readonly Subject<Epic<TState, TDependencies>> _epicSubject = new();
         private DisposableBag _disposables;
-        private ReactiveProperty<TState> _stateProperty = new();
+        private ReactiveProperty<TState> _stateProperty;
 
         private MiddlewareStore _store;
 
@@ -41,9 +45,21 @@ namespace UnityReduxMiddleware.Epic
         public void Dispose()
         {
             _disposables.Dispose();
-            _actionSubject?.Dispose();
+            _epicSubject.Dispose();
+            _actionSubject.Dispose();
         }
 
+        // Enumerating the concrete dictionary keeps its enumerator on the stack.
+        // Preserve the first matching slice even when a reducer replaces its value.
+        private TState ReadState()
+        {
+            foreach (var entry in _store.GetState())
+            {
+                if (entry.Value is TState state) return state;
+            }
+
+            throw new InvalidOperationException("Sequence contains no matching element");
+        }
 
         public MiddlewareDelegate Create()
         {
@@ -53,32 +69,50 @@ namespace UnityReduxMiddleware.Epic
 
                 _store = store;
 
-                var initialState = (TState)store.GetState().First(x => x.Value is TState).Value;
-                _stateProperty = new ReactiveProperty<TState>(initialState);
+                _stateProperty = new ReactiveProperty<TState>(ReadState());
                 _stateProperty.AddTo(ref _disposables);
-                var readOnlyStateProperty = (ReadOnlyReactiveProperty<TState>)_stateProperty;
 
                 _epicSubject
-                    .Select(this, (epic, self) =>
+                    .Select(this, static (epic, self) =>
                     {
-                        var output = epic(_actionSubject, readOnlyStateProperty, self._dependencies);
+                        var output = epic(self._actionSubject, self._stateProperty, self._dependencies);
                         if (output == null) throw new Exception("Epic must return an observable.");
                         return output;
                     })
                     .Merge()
-                    //.ObserveOnMainThread()
                     .Subscribe(this, static (action, self) => self._store.Dispatch(action, true))
                     .AddTo(ref _disposables);
 
-                return next => async (action, token) =>
+                return next => (action, token) =>
                 {
-                    await next(action, token);
-                    var state = (TState)store.GetState().First(x => x.Value is TState).Value;
+                    try
+                    {
+                        var pending = next(action, token);
+                        var awaiter = pending.GetAwaiter();
+                        if (!awaiter.IsCompleted) return PublishAfter(pending, action);
 
-                    _stateProperty.OnNext(state);
-                    _actionSubject.OnNext(action);
+                        awaiter.GetResult();
+                        Publish(action);
+                        return DispatchTask.CompletedTask;
+                    }
+                    catch (Exception ex)
+                    {
+                        return MiddlewareStore.Failed(ex);
+                    }
                 };
             };
+        }
+
+        private async DispatchTask PublishAfter(DispatchTask pending, Action action)
+        {
+            await pending;
+            Publish(action);
+        }
+
+        private void Publish(Action action)
+        {
+            _stateProperty.OnNext(ReadState());
+            _actionSubject.OnNext(action);
         }
 
         public void Run(Epic<TState, TDependencies> root)

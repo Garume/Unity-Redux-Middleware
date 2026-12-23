@@ -1,6 +1,6 @@
 ﻿#if UNITYREDUXMIDDLEWARE_R3_INTEGRATION
 using System;
-using System.Linq;
+using System.Collections.Generic;
 using R3;
 using Unity.AppUI.Redux;
 using Action = Unity.AppUI.Redux.Action;
@@ -30,8 +30,7 @@ namespace UnityReduxMiddleware.Epic
             string actionType,
             Func<Observable<Action>, ReadOnlyReactiveProperty<TState>, Observable<Action>> epic)
         {
-            return Create<TState>((action, state) =>
-                epic(action.OfAction(actionType), state));
+            return (action, state) => epic(action.OfAction(actionType), state);
         }
 
         public static Epic<TState> Create<TState>(ActionCreator action,
@@ -50,8 +49,7 @@ namespace UnityReduxMiddleware.Epic
             string actionType,
             Func<Observable<Action>, ReadOnlyReactiveProperty<TState>, TDependencies, Observable<Action>> epic)
         {
-            return Create<TState, TDependencies>((action, state, dependencies) =>
-                epic(action.OfAction(actionType), state, dependencies));
+            return (action, state, dependencies) => epic(action.OfAction(actionType), state, dependencies);
         }
 
         public static Epic<TState, TDependencies> Create<TState, TDependencies>(
@@ -84,19 +82,45 @@ namespace UnityReduxMiddleware.Epic
 
         public static Epic<TState> Combine<TState>(params Epic<TState>[] epics)
         {
-            return (action, state) =>
-                epics.Where(static x => x != null)
-                    .Select(epic => epic(action, state))
-                    .Merge();
+            return Combine<TState>(epics.AsMemory());
         }
 
         public static Epic<TState, TDependencies> Combine<TState, TDependencies>(
             params Epic<TState, TDependencies>[] epics)
         {
-            return (action, state, dependencies) =>
-                epics.Where(static x => x != null)
-                    .Select(epic => epic(action, state, dependencies))
-                    .Merge();
+            return Combine<TState, TDependencies>(epics.AsMemory());
+        }
+
+        // Capture only the initialized prefix at Build(). Invoking the individual
+        // epics stays deferred until each subscription, as required by R3 Merge.
+        internal static Epic<TState> Combine<TState>(ReadOnlyMemory<Epic<TState>> epics)
+        {
+            return (action, state) => Sources(action, state).Merge();
+
+            IEnumerable<Observable<Action>> Sources(Observable<Action> action, ReadOnlyReactiveProperty<TState> state)
+            {
+                for (var i = 0; i < epics.Length; i++)
+                {
+                    var epic = epics.Span[i];
+                    if (epic != null) yield return epic(action, state);
+                }
+            }
+        }
+
+        internal static Epic<TState, TDependencies> Combine<TState, TDependencies>(
+            ReadOnlyMemory<Epic<TState, TDependencies>> epics)
+        {
+            return (action, state, dependencies) => Sources(action, state, dependencies).Merge();
+
+            IEnumerable<Observable<Action>> Sources(Observable<Action> action,
+                ReadOnlyReactiveProperty<TState> state, TDependencies dependencies)
+            {
+                for (var i = 0; i < epics.Length; i++)
+                {
+                    var epic = epics.Span[i];
+                    if (epic != null) yield return epic(action, state, dependencies);
+                }
+            }
         }
     }
 }

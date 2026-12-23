@@ -32,6 +32,7 @@ Note: This is not an explanation of AppUI.Redux.
   - [Execution order](#execution-order)
   - [Exception Handling](#exception-handling)
   - [Asynchronous Processing](#asynchronous-processing)
+  - [Reducing allocations](#reducing-allocations)
   - [Tests](#tests)
 - [Epic](#epic)
   - [Concepts](#concepts-1)
@@ -60,7 +61,7 @@ Note: This is not an explanation of AppUI.Redux.
 3. Enter the following URL
 
 ```
-https://github.com/Garume/Unity-Redux-Middleware.git?path=/Assets/UnityReducMiddleware
+https://github.com/Garume/Unity-Redux-Middleware.git?path=/Assets/UnityReduxMiddleware
 ```
 
 Or open Packages/manifest.json and add the following to the dependencies block
@@ -68,7 +69,7 @@ Or open Packages/manifest.json and add the following to the dependencies block
 ```
 {
     "dependencies": {
-        "com.garume.unity-redux-middleware": "https://github.com/Garume/Unity-Redux-Middleware.git?path=/Assets/UnityReducMiddleware"
+        "com.garume.unity-redux-middleware": "https://github.com/Garume/Unity-Redux-Middleware.git?path=/Assets/UnityReduxMiddleware"
     }
 }
 ```
@@ -252,17 +253,45 @@ Middleware has a basic design that allows the use of Tasks for asynchronous proc
 Accordingly, an asynchronous method version of `Dispatch` is also provided.
 
 ```cs
-void Dispatch(Action action)
-void Dispatch(string actionType)
-void Dispatch<T>(string actionType, T payload)
-async Task DispatchAsync(Action action, CancellationToken token = default)
-async Task DispatchAsync(string actionType, CancellationToken token = default)
-async Task DispatchAsync<T>(string actionType, T payload, CancellationToken token = default)
+void Dispatch(Action action, bool excludeMiddleware = false)
+void Dispatch(string actionType, bool excludeMiddleware = false)
+void Dispatch<T>(string actionType, T payload, bool excludeMiddleware = false)
+Task DispatchAsync(Action action, CancellationToken token = default)
+Task DispatchAsync(string actionType, CancellationToken token = default)
+Task DispatchAsync<T>(string actionType, T payload, CancellationToken token = default)
 ```
+
+### Reducing allocations
+
+Create reusable actions during setup. For named cases, `CreateFastSlice` calls typed delegates directly, avoiding App UI 1.0.6's per-dispatch matching lists and reflection argument arrays.
+
+This example reuses both panel states and both actions. After setup and the first call to each dispatch method, toggling the panel can run without managed allocations.
+
+```cs
+var store = new MiddlewareStore();
+store.AddMiddleware(UnityReduxMiddleware.Middlewares.ExceptionMiddleware.Create());
+store.CreateFastSlice("panel", "closed", b =>
+    b.Add<bool>("setOpen", (_, action) => action.payload ? "open" : "closed"));
+
+var show = new Unity.AppUI.Redux.Action<bool>("panel/setOpen", true);
+var hide = new Unity.AppUI.Redux.Action<bool>("panel/setOpen", false);
+
+store.Dispatch(show);
+await store.DispatchAsync(hide);
+```
+
+- `CreateFastSlice` returns an App UI `Slice<TState>` and shares `GetState` and `Subscribe`. Keep `CreateSlice` for extra reducers or matchers. In a mixed store, App UI handles broadcasts (types without a slash) in registration order.
+- `Dispatch("type")` and `DispatchAsync("type")` share up to eight payload-free actions per store. Passing a type and payload creates a fresh `Action<T>` each time. Reuse a prebuilt action for a constant payload.
+- App UI boxes value-type states. Record copies, logging, subscriber code and custom middleware can also allocate.
+
+In `store => next => (action, token) => ...`, the store factory runs at registration. Each dispatch mode binds `next` on first use and reuses that chain until another middleware is added. Put per-action work and local state inside the innermost delegate.
+
+`Dispatch` returns without waiting for asynchronous work. Use `await store.DispatchAsync(...)` to observe completion and exceptions. The reducer runs immediately when reached on the thread that created the store. Other threads post the update to the captured `SynchronizationContext`, so create the store on the Unity main thread. Thread hops and suspended work can allocate.
 
 ### Tests
 
-`Unity-Redux-Middleware/Assets/UnityReduxMiddleware/Tests/Runtime`.
+Run [DispatchAllocationTest](Assets/UnityReduxMiddleware/Tests/Runtime/DispatchAllocationTest.cs) in Unity Test Runner's PlayMode tab. It checks `GC.Alloc` events over 1,024 iterations after 64 warmups and includes an allocating control to verify the profiler.
+Run [DispatchBenchmark.MeasureDispatch](Assets/UnityReduxMiddleware/Tests/Runtime/DispatchBenchmark.cs) explicitly for per-operation timings and allocation counts. See the [Windows IL2CPP measurements](docs/dispatch-performance.md).
 
 ## Epic
 

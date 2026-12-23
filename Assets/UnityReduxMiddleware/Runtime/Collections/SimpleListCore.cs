@@ -11,6 +11,8 @@ namespace UnityReduxMiddleware.Collections
         private T[] _values;
         private int _lastIndex;
 
+        public int Count => _lastIndex;
+
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Add(T element)
         {

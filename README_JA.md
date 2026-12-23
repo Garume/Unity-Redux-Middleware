@@ -28,6 +28,7 @@ Unity.AppUI.Redux は Javascript で開発されている状態管理ライブ�
   - [実行順序](#%E5%AE%9F%E8%A1%8C%E9%A0%86%E5%BA%8F)
   - [例外処理](#%E4%BE%8B%E5%A4%96%E5%87%A6%E7%90%86)
   - [非同期処理](#%E9%9D%9E%E5%90%8C%E6%9C%9F%E5%87%A6%E7%90%86)
+  - [メモリ確保を抑える方法](#%E3%83%A1%E3%83%A2%E3%83%AA%E7%A2%BA%E4%BF%9D%E3%82%92%E6%8A%91%E3%81%88%E3%82%8B%E6%96%B9%E6%B3%95)
   - [テスト](#%E3%83%86%E3%82%B9%E3%83%88)
 - [Epic](#epic)
   - [概念](#%E6%A6%82%E5%BF%B5-1)
@@ -56,7 +57,7 @@ Unity.AppUI.Redux は Javascript で開発されている状態管理ライブ�
 3. 以下の URL を入力する
 
 ```
-https://github.com/Garume/Unity-Redux-Middleware.git?path=/Assets/UnityReducMiddleware
+https://github.com/Garume/Unity-Redux-Middleware.git?path=/Assets/UnityReduxMiddleware
 ```
 
 あるいは Packages/manifest.json を開き、dependencies ブロックに以下を追記
@@ -64,7 +65,7 @@ https://github.com/Garume/Unity-Redux-Middleware.git?path=/Assets/UnityReducMidd
 ```
 {
     "dependencies": {
-        "com.garume.unity-redux-middleware": "https://github.com/Garume/Unity-Redux-Middleware.git?path=/Assets/UnityReducMiddleware"
+        "com.garume.unity-redux-middleware": "https://github.com/Garume/Unity-Redux-Middleware.git?path=/Assets/UnityReduxMiddleware"
     }
 }
 ```
@@ -247,18 +248,63 @@ Middleware は非同期処理用に Task を利用できる基本設計になっ
 これに応じて、`Dispatch`の非同期メソッド版も提供しています。
 
 ```cs
-void Dispatch(Action action)
-void Dispatch(string actionType)
-void Dispatch<T>(string actionType, T payload)
-async Task DispatchAsync(Action action, CancellationToken token = default)
-async Task DispatchAsync(string actionType, CancellationToken token = default)
-async Task DispatchAsync<T>(string actionType, T payload, CancellationToken token = default)
+void Dispatch(Action action, bool excludeMiddleware = false)
+void Dispatch(string actionType, bool excludeMiddleware = false)
+void Dispatch<T>(string actionType, T payload, bool excludeMiddleware = false)
+Task DispatchAsync(Action action, CancellationToken token = default)
+Task DispatchAsync(string actionType, CancellationToken token = default)
+Task DispatchAsync<T>(string actionType, T payload, CancellationToken token = default)
 ```
+
+### メモリ確保を抑える方法
+
+同じアクションを繰り返し送る場合は、初期化時に `Action` を作っておきます。
+名前でリデューサーを選ぶスライスには **`CreateFastSlice`** を使えます。
+App UI 1.0.6 が毎回作る候補リストやペイロード処理用の引数配列を省き、登録時に保存したデリゲートを直接呼び出します。
+
+次の例では、パネルの開閉に使う 2 つのアクションと状態を再利用します。
+初期化と各メソッドの初回呼び出しを終えると、開閉のたびに新しいオブジェクトを作る必要がありません。
+
+```cs
+var store = new MiddlewareStore();
+store.AddMiddleware(UnityReduxMiddleware.Middlewares.ExceptionMiddleware.Create());
+store.CreateFastSlice("panel", "closed", b =>
+    b.Add<bool>("setOpen", (_, action) => action.payload ? "open" : "closed"));
+
+var show = new Unity.AppUI.Redux.Action<bool>("panel/setOpen", true);
+var hide = new Unity.AppUI.Redux.Action<bool>("panel/setOpen", false);
+
+store.Dispatch(show);
+await store.DispatchAsync(hide);
+```
+
+- `CreateFastSlice` は App UI の `Slice<TState>` を返し、従来の `GetState` と `Subscribe` を使えます。
+  `extraReducers` やマッチャーが必要なスライスには従来の `CreateSlice` を使ってください。
+  両方を登録したストアでは、スラッシュのないアクションの一斉通知を App UI が処理します。
+- `Dispatch("type")` と `DispatchAsync("type")` は、ストアごとに最大 8 種類のアクションを共有します。
+  `Dispatch("type", payload)` は呼び出しごとに新しい `Action<T>` を作ります。
+  ペイロードが固定なら、上の例のようにアクションを再利用できます。
+- 値型の状態を App UI に保存するとボックス化が発生します。
+  レコードの `with` 式で作る新しい状態、ログ、購読者やミドルウェア自身によるメモリ確保も計測に含まれます。
+
+**呼び出しのタイミング**にも注意してください。
+`store => next => (action, token) => ...` のうち、`store =>` は登録時に実行します。
+`next =>` は同期用と非同期用にそれぞれ初めて使うときに実行し、次のミドルウェアを追加するまで結果を再利用します。
+アクションごとの処理や一時変数は `(action, token) =>` の中に置いてください。
+
+`Dispatch` は非同期処理の完了を待ちません。
+完了や例外を受け取る場合は `await store.DispatchAsync(...)` を使います。
+ストアを作ったスレッドでリデューサーに到達すると、その場で状態を更新します。
+別スレッドからの更新にはストア作成時の `SynchronizationContext` を使うため、Unity のメインスレッドでストアを作成してください。
+スレッド間の転送や実際に待機する処理では、追加のメモリ確保が発生する場合があります。
 
 ### テスト
 
-`Unity-Redux-Middleware/Assets/UnityReduxMiddleware/Tests
-/Runtime`を見てください。
+Unity Test Runner の PlayMode で [DispatchAllocationTest](Assets/UnityReduxMiddleware/Tests/Runtime/DispatchAllocationTest.cs) を実行すると、64 回のウォームアップ後に 1,024 回の反復で発生した `GC.Alloc` を検査できます。
+同じテストで、実際にオブジェクトを作ったときにカウンターが増えることも確認します。
+
+処理時間を調べるには [DispatchBenchmark.MeasureDispatch](Assets/UnityReduxMiddleware/Tests/Runtime/DispatchBenchmark.cs) を単独で実行してください。
+[Windows の IL2CPP プレイヤーで測った結果と計測条件](docs/dispatch-performance.md)も掲載しています。
 
 ## Epic
 

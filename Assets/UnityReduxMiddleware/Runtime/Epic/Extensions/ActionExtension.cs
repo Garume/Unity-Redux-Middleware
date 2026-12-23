@@ -1,7 +1,7 @@
-﻿using R3;
+﻿#if UNITYREDUXMIDDLEWARE_R3_INTEGRATION
+using R3;
 using Unity.AppUI.Redux;
 
-#if UNITYREDUXMIDDLEWARE_R3_INTEGRATION
 namespace UnityReduxMiddleware.Epic
 {
     public static class ActionExtension

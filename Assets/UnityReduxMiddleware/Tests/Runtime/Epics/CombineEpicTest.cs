@@ -10,6 +10,51 @@ namespace UnityReduxMiddleware.Tests.Runtime.Epics
     public class CombineEpicTest
     {
         [Test]
+        public void BuilderGrowthDoesNotChangeAnEarlierRoot()
+        {
+            var builder = Epic.Epic.CreateBuilder<MockState>();
+            var first = 0;
+            var added = 0;
+            builder.Add(MockEpic.Create(() => first++));
+            var root = builder.Build();
+            for (var i = 0; i < 32; i++) builder.Add(MockEpic.Create(() => added++));
+
+            using var state = new ReactiveProperty<MockState>();
+            using var actions = new Subject<Action>();
+            using var subscription = root(actions, state).Subscribe(_ => { });
+            actions.OnNext(new Action("test"));
+            Assert.That(first, Is.EqualTo(1));
+            Assert.That(added, Is.Zero);
+        }
+
+        [Test]
+        public void DependencyBuilderKeepsRegistrationOrderAndDefersUntilSubscription()
+        {
+            var builder = Epic.Epic.CreateBuilder<MockState, int>();
+            var order = 0;
+            builder.Add((actions, _, value) =>
+            {
+                order = order * 10 + value;
+                return actions;
+            });
+            builder.Add((actions, _, value) =>
+            {
+                order = order * 10 + value + 1;
+                return actions;
+            });
+            var root = builder.Build();
+            builder.Add((_, _, _) => throw new System.Exception("outside the built range"));
+
+            using var state = new ReactiveProperty<MockState>();
+            using var actions = new Subject<Action>();
+            var result = root(actions, state, 2);
+            Assert.That(order, Is.Zero);
+            using var first = result.Subscribe(_ => { });
+            using var second = result.Subscribe(_ => { });
+            Assert.That(order, Is.EqualTo(2323));
+        }
+
+        [Test]
         public void CombineEpic_OnNext_ExecutedAction()
         {
             // Arrange
