@@ -61,7 +61,7 @@ Note: This is not an explanation of AppUI.Redux.
 3. Enter the following URL
 
 ```
-https://github.com/Garume/Unity-Redux-Middleware.git?path=/Assets/UnityReduxMiddleware
+https://github.com/Garume/Unity-Redux-Middleware.git?path=/Assets/UnityReduxMiddleware#v1.0.0
 ```
 
 Or open Packages/manifest.json and add the following to the dependencies block
@@ -69,10 +69,17 @@ Or open Packages/manifest.json and add the following to the dependencies block
 ```
 {
     "dependencies": {
-        "com.garume.unity-redux-middleware": "https://github.com/Garume/Unity-Redux-Middleware.git?path=/Assets/UnityReduxMiddleware"
+        "com.garume.unity-redux-middleware": "https://github.com/Garume/Unity-Redux-Middleware.git?path=/Assets/UnityReduxMiddleware#v1.0.0"
     }
 }
 ```
+
+### Upgrading from 0.2.0
+
+- In `store => next => (action, token) => ...`, the store now caches the chain separately for `Dispatch` and `DispatchAsync`. It binds `next` on first use and rebuilds the chain after middleware registration. Move work and state that belong to one action into the innermost delegate. A downstream factory can run even if an earlier handler stops the action.
+- `DispatchAsync` can run the reducer immediately on the thread that created the store. If you require a frame boundary, wait for it explicitly before dispatching. Create the store on Unity's main thread for dispatch from workers.
+- Dispatching a type without a payload can reuse the same action instance. Pass a new `Action` explicitly if you rely on reference identity.
+- `CreateFastSlice` is optional. Keep `CreateSlice` for matchers and extra reducers.
 
 ## Demonstration
 

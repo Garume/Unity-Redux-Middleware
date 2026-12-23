@@ -1,7 +1,7 @@
-﻿{
+{
   "name": "com.garume.unity-redux-middleware",
   "displayName": "Unity Redux Middleware",
-  "version": "0.2.0",
+  "version": "1.0.0",
   "unity": "2022.3",
   "license": "MIT",
   "category": "UI",

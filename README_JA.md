@@ -57,7 +57,7 @@ Unity.AppUI.Redux は Javascript で開発されている状態管理ライブ�
 3. 以下の URL を入力する
 
 ```
-https://github.com/Garume/Unity-Redux-Middleware.git?path=/Assets/UnityReduxMiddleware
+https://github.com/Garume/Unity-Redux-Middleware.git?path=/Assets/UnityReduxMiddleware#v1.0.0
 ```
 
 あるいは Packages/manifest.json を開き、dependencies ブロックに以下を追記
@@ -65,10 +65,17 @@ https://github.com/Garume/Unity-Redux-Middleware.git?path=/Assets/UnityReduxMidd
 ```
 {
     "dependencies": {
-        "com.garume.unity-redux-middleware": "https://github.com/Garume/Unity-Redux-Middleware.git?path=/Assets/UnityReduxMiddleware"
+        "com.garume.unity-redux-middleware": "https://github.com/Garume/Unity-Redux-Middleware.git?path=/Assets/UnityReduxMiddleware#v1.0.0"
     }
 }
 ```
+
+### 0.2.0 からの移行
+
+- `store => next => (action, token) => ...` の `next` を受け取る関数は、`Dispatch` と `DispatchAsync` の初回にそれぞれ実行されます。ミドルウェアを追加すると、次の呼び出しで再構築されます。アクションごとの処理と変数は一番内側の関数に移してください。前段で処理を止める場合も、後段の初期化は実行されることがあります。
+- ストアを作成したスレッドで `DispatchAsync` を呼ぶと、リデューサーが即座に実行されることがあります。次のフレームで更新したい場合は、呼び出す前に明示的にフレームを待ってください。別スレッドから送信する場合は、Unity のメインスレッドでストアを作成してください。
+- ペイロードなしでアクション名を指定すると、同じインスタンスを再利用することがあります。参照の違いで送信を判別する場合は、毎回新しい `Action` を渡してください。
+- `CreateFastSlice` は任意です。マッチャーや追加のリデューサーを使う場合は、引き続き `CreateSlice` を利用できます。
 
 ## デモ
 
